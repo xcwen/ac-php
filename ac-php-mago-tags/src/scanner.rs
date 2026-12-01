@@ -8,6 +8,8 @@ use mago_codex::metadata::property::PropertyMetadata;
 use mago_codex::scanner::scan_program;
 use mago_codex::symbol::SymbolKind;
 use mago_codex::ttype::TType;
+use mago_codex::ttype::atomic::TAtomic;
+use mago_codex::ttype::union::TUnion;
 use mago_codex::visibility::Visibility;
 use mago_database::file::{File, FileType};
 use mago_names::resolver::NameResolver;
@@ -320,7 +322,22 @@ fn return_type(function: &FunctionLikeMetadata) -> String {
 }
 
 fn type_name(metadata: &mago_codex::metadata::ttype::TypeMetadata) -> String {
-    legacy_type(&word_string(metadata.type_union.get_id().as_bytes()))
+    let union = &metadata.type_union;
+    let resolved = union.clone_with_types(template_bound_types(union));
+    legacy_type(&word_string(resolved.get_id().as_bytes()))
+}
+
+// ac-php follows one concrete class, so use a template's upper bound rather
+// than Mago's display ID, which includes the template name and defining scope.
+fn template_bound_types(union: &TUnion) -> Vec<TAtomic> {
+    union
+        .types
+        .iter()
+        .flat_map(|atomic| match atomic {
+            TAtomic::GenericParameter(parameter) => template_bound_types(&parameter.constraint),
+            _ => vec![atomic.clone()],
+        })
+        .collect()
 }
 
 fn legacy_type(name: &str) -> String {
@@ -448,6 +465,60 @@ mod tests {
         assert_eq!(legacy_type("list<string>"), "array");
         assert_eq!(legacy_type("string('ok')"), "string");
         assert_eq!(legacy_type("int|null"), "int");
+    }
+
+    #[test]
+    fn resolves_template_return_and_property_types_to_their_bounds() {
+        let directory = tempfile::tempdir().expect("temporary directory");
+        let path = directory.path().join("LlmCrudSpecBase.php");
+        let source = br#"<?php
+namespace App\Modules\Llm\Infrastructure\Admin;
+use App\Core\Db\NewModel;
+/**
+ * @template TModel of NewModel = NewModel
+ * @extends CrudSpec<TModel>
+ */
+abstract class LlmCrudSpecBase extends CrudSpec {
+    /** @return TModel */
+    abstract protected function get_model(): NewModel;
+    /** @return TModel|null */
+    public function maybe_model(): ?NewModel { return null; }
+    /** @var TModel */
+    protected NewModel $model;
+    /**
+     * @template TResult of NewModel
+     * @return TResult
+     */
+    public function result(): NewModel { return $this->model; }
+}
+/** @template TValue */
+class Container {
+    /** @return TValue */
+    public function value() {}
+}
+"#
+        .to_vec();
+        fs::write(&path, &source).expect("write PHP fixture");
+        let tags = scan(&path, directory.path(), source, false).expect("scan template fixture");
+        let class = tags
+            .classes
+            .iter()
+            .find(|class| class.name.ends_with("\\LlmCrudSpecBase"))
+            .expect("LlmCrudSpecBase tag");
+        for name in ["get_model", "maybe_model", "model", "result"] {
+            let member = class
+                .members
+                .iter()
+                .find(|member| member.name == name)
+                .expect("template member tag");
+            assert_eq!(member.return_type, "\\App\\Core\\Db\\NewModel", "{name}");
+        }
+        let container = tags
+            .classes
+            .iter()
+            .find(|class| class.name.ends_with("\\Container"))
+            .expect("Container tag");
+        assert_eq!(container.members[0].return_type, "mixed");
     }
 
     #[test]

@@ -334,6 +334,11 @@ $hello = create_service();
 Add PHPDoc when a native declaration or inferred expression does not provide
 enough type information.
 
+With Mago, template return and property types use their `@template` upper bound
+for completion and chained member access. For example, `@return TModel` with
+`@template TModel of NewModel = NewModel` resolves to `NewModel` in the declaring
+class. This does not substitute concrete template arguments from subclasses.
+
 ### Array shapes and imported type aliases
 
 Array key completion understands PHPStan array shapes, `@phpstan-type`, and

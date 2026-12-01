@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 
-pub const CACHE_SCHEMA_VERSION: u32 = 4;
+// Invalidate cached tags that serialized template display IDs as class names.
+pub const CACHE_SCHEMA_VERSION: u32 = 5;
 pub const MAGO_VERSION: &str = "1.47.4";
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
